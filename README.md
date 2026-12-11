@@ -1,627 +1,167 @@
-<h1 align="center">🏥 Patient Management System</h1>
+<h1 align="center">Cloud-Native Patient Management System</h1>
 
 <p align="center">
-  <strong>A production-grade, cloud-native microservices platform for healthcare patient management</strong>
+  Event-driven healthcare backend in Java 21: six Spring Boot services behind a JWT gateway, talking over REST, gRPC and Kafka, with an AWS CDK stack for LocalStack.
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Java-21-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white" />
-  <img src="https://img.shields.io/badge/Spring_Boot-3.4.0-6DB33F?style=for-the-badge&logo=spring-boot&logoColor=white" />
-  <img src="https://img.shields.io/badge/Apache_Kafka-231F20?style=for-the-badge&logo=apache-kafka&logoColor=white" />
-  <img src="https://img.shields.io/badge/gRPC-244C5A?style=for-the-badge&logo=google&logoColor=white" />
-  <img src="https://img.shields.io/badge/Redis-DC382D?style=for-the-badge&logo=redis&logoColor=white" />
-  <img src="https://img.shields.io/badge/PostgreSQL-316192?style=for-the-badge&logo=postgresql&logoColor=white" />
-  <img src="https://img.shields.io/badge/Docker-2CA5E0?style=for-the-badge&logo=docker&logoColor=white" />
-  <img src="https://img.shields.io/badge/AWS_CDK-FF9900?style=for-the-badge&logo=amazon-aws&logoColor=white" />
+  <img alt="Java 21" src="https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white" />
+  <img alt="Spring Boot 3.4" src="https://img.shields.io/badge/Spring_Boot-3.4-6DB33F?logo=springboot&logoColor=white" />
+  <img alt="Spring Cloud Gateway" src="https://img.shields.io/badge/Spring_Cloud_Gateway-2024.0-6DB33F?logo=spring&logoColor=white" />
+  <img alt="Apache Kafka" src="https://img.shields.io/badge/Kafka-Protobuf-231F20?logo=apachekafka&logoColor=white" />
+  <img alt="gRPC" src="https://img.shields.io/badge/gRPC-1.69-244C5A?logo=grpc&logoColor=white" />
+  <img alt="Redis" src="https://img.shields.io/badge/Redis-cache_%2B_rate_limit-DC382D?logo=redis&logoColor=white" />
+  <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white" />
+  <img alt="Docker" src="https://img.shields.io/badge/Docker-compose-2496ED?logo=docker&logoColor=white" />
+  <img alt="AWS CDK" src="https://img.shields.io/badge/AWS_CDK-Java-FF9900?logo=amazonwebservices&logoColor=white" />
+  <img alt="Prometheus" src="https://img.shields.io/badge/Prometheus-metrics-E6522C?logo=prometheus&logoColor=white" />
 </p>
 
----
+<p align="center">
+  <img src="docs/diagrams/architecture-runtime.svg" alt="Runtime architecture: client, API gateway, auth, patient, billing, appointment and analytics services, Kafka, Redis, PostgreSQL, Prometheus and Grafana" width="100%" />
+</p>
 
-## 📋 Table of Contents
+This is a learning project, built while following a Spring microservices course (see [Credits](#credits)). The service code is small on purpose. What is worth looking at is how the pieces are wired together: gateway auth, a synchronous gRPC call with a Kafka fallback, event-fed read models, caching, metrics, and an infrastructure stack written in Java.
 
-- [Overview](#-overview)
-- [Architecture](#-architecture)
-- [Services](#-services)
-- [Technology Stack](#-technology-stack)
-- [Key Features](#-key-features)
-- [Getting Started](#-getting-started)
-- [API Reference](#-api-reference)
-- [Inter-Service Communication](#-inter-service-communication)
-- [Observability & Monitoring](#-observability--monitoring)
-- [Cloud Infrastructure (AWS CDK)](#-cloud-infrastructure-aws-cdk)
-- [Integration Testing](#-integration-testing)
-- [Project Structure](#-project-structure)
+## What this demonstrates
 
----
-
-## 🌟 Overview
-
-The **Patient Management System** is a fully containerized, event-driven microservices backend built with **Java 21** and **Spring Boot 3.4**. It demonstrates real-world enterprise patterns including asynchronous messaging, synchronous RPC, API gateway routing with JWT authentication, Redis caching, distributed rate limiting, circuit breaking with fallback strategies, Prometheus metrics, and cloud-native deployment via AWS CDK with LocalStack.
-
-This project serves as a comprehensive reference for:
-- Designing and implementing a **microservices architecture** from scratch
-- Applying **resilience patterns** (circuit breaker, retry, fallback)
-- Implementing **event-driven communication** with Apache Kafka and Protobuf
-- Securing a distributed system with **JWT authentication** at the gateway layer
-- Deploying to AWS using **Infrastructure as Code** with the CDK
-
----
-
-## 🏗️ Architecture
-
-```
-                          ┌─────────────────────────────────────────────────────┐
-                          │                   External Client                   │
-                          └──────────────────────────┬──────────────────────────┘
-                                                     │ HTTP :4004
-                                                     ▼
-                          ┌──────────────────────────────────────────────────────┐
-                          │               API Gateway  (port 4004)               │
-                          │   • JWT Validation Filter  • Rate Limiting (Redis)   │
-                          │   • Route to Auth Service  • Route to Patient Service│
-                          └──┬──────────────────────────────────────┬────────────┘
-                             │ /auth/**                             │ /api/patients/**
-                             ▼                                      ▼
-              ┌──────────────────────────┐          ┌──────────────────────────────┐
-              │   Auth Service :4005     │          │   Patient Service :4000      │
-              │   • JWT login/validate   │          │   • CRUD operations          │
-              │   • PostgreSQL DB        │◄─validate│   • Redis cache (10 min TTL) │
-              └──────────────────────────┘          │   • Prometheus metrics       │
-                                                    └───────┬──────────┬───────────┘
-                                              gRPC :9001    │          │ Kafka
-                                                            ▼          ▼
-                                          ┌───────────────────┐  ┌───────────────────────────┐
-                                          │  Billing Service  │  │     Apache Kafka Broker   │
-                                          │  :4001 / :9001    │  │  Topics:                  │
-                                          │  • gRPC server    │  │   patient.created         │
-                                          │  • Kafka consumer │  │   patient.updated         │
-                                          │    (billing-acct) │  │   billing-account         │
-                                          └───────────────────┘  └──────────┬────────────────┘
-                                                                            │ Consumers
-                                                              ┌─────────────┼───────────────┐
-                                                              ▼             ▼               ▼
-                                                  ┌──────────────┐ ┌──────────────┐ ┌──────────────┐
-                                                  │  Appointment │ │  Analytics   │ │   Billing    │
-                                                  │  Service     │ │  Service     │ │  Service     │
-                                                  │  :4003       │ │  :4002       │ │  (fallback)  │
-                                                  └──────────────┘ └──────────────┘ └──────────────┘
-
-                                                  ┌────────────────────────────────┐
-                                                  │   Monitoring Stack             │
-                                                  │   Prometheus :9090             │
-                                                  │   Grafana :3000                │
-                                                  └────────────────────────────────┘
-```
-
----
-
-## 📦 Services
-
-| Service | Port | Description |
-|---|---|---|
-| **API Gateway** | `4004` | Spring Cloud Gateway — JWT authentication, IP-based rate limiting, reverse proxy routing |
-| **Auth Service** | `4005` | User login, JWT token issuance and validation, Spring Security + PostgreSQL |
-| **Patient Service** | `4000` | Core CRUD for patients, Redis caching, Kafka producer, gRPC client |
-| **Billing Service** | `4001` / `9001` | gRPC server for account creation, Kafka consumer for fallback billing events |
-| **Appointment Service** | `4003` | Appointment scheduling with optimistic locking, Kafka consumer for patient cache |
-| **Analytics Service** | `4002` | Event listener for patient events (extensible analytics hooks) |
-| **Infrastructure** | — | AWS CDK stack defining the full cloud topology (ECS Fargate, RDS, ElastiCache, MSK) |
-| **Monitoring** | `9090` / `3000` | Prometheus scraping + Grafana dashboards |
-
----
-
-## 🛠️ Technology Stack
-
-| Category | Technology |
+| Skill | Evidence |
 |---|---|
-| **Language** | Java 21 |
-| **Framework** | Spring Boot 3.4, Spring Cloud Gateway |
-| **Messaging** | Apache Kafka + Protocol Buffers (Protobuf) |
-| **RPC** | gRPC (grpc-java 1.69, protobuf-maven-plugin) |
-| **Caching** | Redis (Spring Data Redis, `@Cacheable` with 10-min TTL) |
-| **Databases** | PostgreSQL (production), H2 (integration tests) |
-| **Security** | Spring Security, JWT (JJWT 0.12.6) |
-| **Resilience** | Resilience4j (Circuit Breaker + Retry) |
-| **Observability** | Spring Actuator, Micrometer, Prometheus, Grafana |
-| **API Docs** | SpringDoc OpenAPI (Swagger UI) |
-| **Cloud / IaC** | AWS CDK (Java), LocalStack |
-| **Testing** | JUnit 5, REST Assured |
-| **Containerization** | Docker (per-service Dockerfiles) |
-
----
-
-## ✨ Key Features
-
-### 🔐 Authentication & Authorization
-- **JWT-based auth** issued by the Auth Service and validated at the gateway
-- Admin seed user pre-loaded via `data.sql` for immediate use
-- Token extracted from the `Authorization: Bearer <token>` header at every protected route
-
-### 🌐 API Gateway
-- **Single entry point** for all external traffic on port `4004`
-- **JWT Validation Filter** — custom `GatewayFilterFactory` that delegates validation to the Auth Service via `WebClient`
-- **IP-based Rate Limiting** — backed by Redis; limits to **5 requests/second per IP** (burst capacity: 5)
-- Route profiles: `application.yml` (local Docker) and `application-prod.yml` (AWS ECS with service discovery)
-
-### 📊 Patient Management
-- Full **CRUD API** (`GET`, `POST`, `PUT`, `DELETE`) with Swagger UI documentation
-- **Pagination, sorting, and search** (case-insensitive name search) with page metadata in the response
-- **Bean Validation** with custom validation groups (`CreatePatientValidationGroup`) — `registeredDate` is only required on creation
-- **Redis caching** on `getPatients` (key = `page-size-sort-sortField`, bypassed when a search value is active), TTL 10 minutes
-- **AOP metrics** — custom `custom.redis.cache.miss` Prometheus counter instrumented via a Spring AOP aspect around `getPatients`
-
-### ⚡ Event-Driven Communication (Kafka + Protobuf)
-Events are serialized using **Protocol Buffers** for schema-safe, binary-efficient messaging:
-
-| Topic | Producer | Consumers |
-|---|---|---|
-| `patient.created` | Patient Service | Appointment Service, Analytics Service |
-| `patient.updated` | Patient Service | Appointment Service |
-| `billing-account` | Patient Service (fallback) | Billing Service |
-
-When a patient is created:
-1. Patient record saved to PostgreSQL
-2. **gRPC call** to Billing Service to create a billing account
-3. `patient.created` Kafka event emitted
-4. If gRPC fails → **Circuit Breaker opens** → fallback sends `billing-account` Kafka event for async retry
-
-### 🔌 gRPC Communication
-- **Billing Service** exposes a gRPC server (`BillingGrpcService`) on port `9001`
-- **Patient Service** connects as a gRPC client (`BillingServiceGrpcClient`) configured via `billing.service.address` and `billing.service.grpc.port`
-- Contracts defined in `.proto` files and code-generated via `protobuf-maven-plugin`
-
-### 🛡️ Resilience (Circuit Breaker + Retry)
-- **`@CircuitBreaker(name="billingService")`** — wraps the gRPC call; opens after repeated failures
-- **`@Retry(name="billingRetry")`** — retries transiently failed gRPC calls
-- **Fallback** — `billingFallback()` emits a `billing-account` Kafka event so billing account creation is eventually handled asynchronously
-- Billing Service Kafka consumer then picks this up and creates the account
-
-### 📅 Appointment Service
-- Local **`CachedPatient`** entity updated via Kafka events — no cross-service HTTP calls needed to resolve patient names
-- Optimistic locking via JPA `@Version` on the `Appointment` entity to prevent concurrent update conflicts
-- Query by date range: `findByStartTimeBetween(from, to)`
-
-### 📈 Monitoring
-- **Prometheus** scrapes `/actuator/prometheus` from the Patient Service every 5 seconds
-- **Grafana** (`grafana/grafana`) deployed alongside for dashboard visualization
-- Custom Micrometer counter `custom.redis.cache.miss` tracks cache miss rate
-
----
-
-## 🚀 Getting Started
-
-### Prerequisites
-
-| Tool | Version |
-|---|---|
-| Docker & Docker Compose | Latest |
-| Java JDK | 21 |
-| Maven | 3.9+ |
-
-### 1. Clone the Repository
-
-```bash
-git clone <repository-url>
-cd cloud-native-patient-management-system
-```
-
-### 2. Start Infrastructure Services
-
-Start the required infrastructure containers (PostgreSQL, Kafka, Redis):
-
-```bash
-docker-compose up -d
-```
-
-> Make sure Kafka, Redis, and both PostgreSQL databases are running before starting any Spring Boot service.
-
-### 3. Run Services Individually (Development)
-
-Each service is an independent Spring Boot application. Run them in this recommended order:
-
-```bash
-# 1. Auth Service
-cd auth-service && ./mvnw spring-boot:run
-
-# 2. Billing Service (must be up before Patient Service)
-cd billing-service && ./mvnw spring-boot:run
-
-# 3. Patient Service
-cd patient-service && ./mvnw spring-boot:run
-
-# 4. Appointment Service
-cd appointment-service && ./mvnw spring-boot:run
-
-# 5. Analytics Service
-cd analytics-service && ./mvnw spring-boot:run
-
-# 6. API Gateway (last — depends on all services)
-cd api-gateway && ./mvnw spring-boot:run
-```
-
-### 4. Seed Database User
-
-The Auth Service's `data.sql` automatically seeds a test admin user on startup:
-
-| Field | Value |
-|---|---|
-| Email | `testuser@test.com` |
-| Password | `password123` |
-| Role | `ADMIN` |
-
----
-
-## 📡 API Reference
-
-All requests to protected endpoints must go through the **API Gateway on port `4004`**.
-
-### Authentication
-
-#### Login — Get a JWT Token
-
-```http
-POST http://localhost:4004/auth/login
-Content-Type: application/json
-
-{
-  "email": "testuser@test.com",
-  "password": "password123"
-}
-```
-
-**Response:**
-```json
-{
-  "token": "eyJhbGciOiJIUzI1NiJ9..."
-}
-```
-
-#### Validate Token
-
-```http
-GET http://localhost:4004/auth/validate
-Authorization: Bearer <token>
-```
-
----
-
-### Patient Endpoints
-
-All patient endpoints require a valid `Authorization: Bearer <token>` header.
-
-#### Get Patients (Paginated)
-
-```http
-GET http://localhost:4004/api/patients?page=1&size=10&sort=asc&sortField=name&searchValue=
-Authorization: Bearer <token>
-```
-
-**Query Parameters:**
-
-| Parameter | Default | Description |
-|---|---|---|
-| `page` | `1` | Page number (1-indexed) |
-| `size` | `10` | Page size |
-| `sort` | `asc` | Sort direction (`asc` \| `desc`) |
-| `sortField` | `name` | Field to sort by |
-| `searchValue` | `""` | Case-insensitive name search |
-
-**Response:**
-```json
-{
-  "patients": [
-    {
-      "id": "uuid",
-      "name": "John Doe",
-      "email": "john@example.com",
-      "address": "123 Main Street",
-      "dateOfBirth": "1990-01-15",
-      "registeredDate": "2024-01-01"
-    }
-  ],
-  "currentPage": 1,
-  "pageSize": 10,
-  "totalPages": 5,
-  "totalElements": 47
-}
-```
-
-#### Create Patient
-
-```http
-POST http://localhost:4004/api/patients
-Authorization: Bearer <token>
-Content-Type: application/json
-
-{
-  "name": "Jane Smith",
-  "email": "jane.smith@example.com",
-  "address": "456 Oak Avenue",
-  "dateOfBirth": "1985-06-22",
-  "registeredDate": "2025-01-10"
-}
-```
-
-> On creation, a billing account is automatically provisioned via **gRPC** to the Billing Service, and a `patient.created` event is published to **Kafka**.
-
-#### Update Patient
-
-```http
-PUT http://localhost:4004/api/patients/{id}
-Authorization: Bearer <token>
-Content-Type: application/json
-
-{
-  "name": "Jane Smith Updated",
-  "email": "jane.updated@example.com",
-  "address": "789 Pine Road",
-  "dateOfBirth": "1985-06-22"
-}
-```
-
-#### Delete Patient
-
-```http
-DELETE http://localhost:4004/api/patients/{id}
-Authorization: Bearer <token>
-```
-
----
-
-### Appointment Endpoints
-
-#### Get Appointments by Date Range
-
-```http
-GET http://localhost:4003/appointments?from=2025-01-01T00:00:00&to=2025-12-31T23:59:59
-```
-
----
-
-### Swagger / OpenAPI Docs
-
-| Service | URL |
-|---|---|
-| Patient Service | `http://localhost:4000/swagger-ui.html` |
-| Auth Service | `http://localhost:4005/swagger-ui.html` |
-| Via Gateway (aggregated) | `http://localhost:4004/api-docs/patients` |
-
----
-
-## 🔗 Inter-Service Communication
-
-### gRPC — Patient → Billing (Synchronous)
-
-When a new patient is created, the Patient Service makes a **synchronous gRPC call** to provision a billing account:
-
-```
-Patient Service  ──gRPC──►  Billing Service
-                            createBillingAccount(patientId, name, email)
-                            ◄──────────────────
-                            BillingResponse { accountId, status }
-```
-
-**Failure Scenario (Circuit Breaker):**
-```
-Patient Service  ──gRPC──►  Billing Service (DOWN)
-                            ▼ Circuit Opens
-Patient Service ──Kafka──►  billing-account topic
-                            ▼
-                Billing Service Kafka Consumer picks up the event
-                and creates the billing account asynchronously
-```
-
-### Kafka — Event-Driven (Asynchronous)
-
-| Event | Schema (Protobuf) | Produced By | Consumed By |
+| API gateway with centralized auth | [`JwtValidationGatewayFilterFactory`](api-gateway/src/main/java/com/pm/apigateway/filter/JwtValidationGatewayFilterFactory.java) calls the auth service before routing; routes in [`application.yml`](api-gateway/src/main/resources/application.yml) |
+| JWT issue and verify | [`JwtUtil`](auth-service/src/main/java/com/pm/authservice/util/JwtUtil.java) (JJWT, HMAC, 10 hour expiry), BCrypt passwords in [`SecurityConfig`](auth-service/src/main/java/com/pm/authservice/config/SecurityConfig.java) |
+| Rate limiting | Redis-backed `RequestRateLimiter`, 5 requests/s with burst 5 per client IP: [`application.yml`](api-gateway/src/main/resources/application.yml), [`RateLimiterConfig`](api-gateway/src/main/java/com/pm/apigateway/config/RateLimiterConfig.java) |
+| Synchronous RPC with a contract | [`billing_service.proto`](patient-service/src/main/proto/billing_service.proto), client [`BillingServiceGrpcClient`](patient-service/src/main/java/com/pm/patientservice/grpc/BillingServiceGrpcClient.java), server [`BillingGrpcService`](billing-service/src/main/java/com/pm/billingservice/grpc/BillingGrpcService.java) |
+| Resilience | Resilience4j circuit breaker and retry around the gRPC call, with a fallback that publishes to Kafka: [`BillingServiceGrpcClient`](patient-service/src/main/java/com/pm/patientservice/grpc/BillingServiceGrpcClient.java), thresholds in [`application.properties`](patient-service/src/main/resources/application.properties) |
+| Event-driven messaging | Protobuf events on Kafka: [`KafkaProducer`](patient-service/src/main/java/com/pm/patientservice/kafka/KafkaProducer.java), consumers in [appointment](appointment-service/src/main/java/com/pm/appointmentservice/kafka/KafkaConsumer.java), [billing](billing-service/src/main/java/com/pm/billingservice/kafka/KafkaConsumer.java) and [analytics](analytics-service/src/main/java/com/pm/analyticsservice/kafka/KafkaConsumer.java) |
+| Local read model fed by events | Appointment service keeps a `cached_patient` table updated from patient events instead of calling patient-service: [`CachedPatient`](appointment-service/src/main/java/com/pm/appointmentservice/entity/CachedPatient.java), [`AppointmentService`](appointment-service/src/main/java/com/pm/appointmentservice/service/AppointmentService.java) |
+| Caching | Redis cache manager with 10 minute TTL, `@Cacheable` on the paged patient query: [`RedisCacheConfig`](patient-service/src/main/java/com/pm/patientservice/cache/RedisCacheConfig.java), [`PatientService`](patient-service/src/main/java/com/pm/patientservice/service/PatientService.java) |
+| Observability | Actuator and Micrometer Prometheus endpoint, an AOP cache-miss counter, and a Prometheus scrape config: [`PatientServiceMetrics`](patient-service/src/main/java/com/pm/patientservice/aspects/PatientServiceMetrics.java), [`prometheus.yml`](monitoring/prometheus.yml) |
+| Infrastructure as code | AWS CDK (Java) stack with VPC, ECS Fargate, RDS, MSK, ElastiCache and ALBs: [`LocalStack.java`](infrastructure/src/main/java/com/pm/stack/LocalStack.java), [`localstack-deploy.sh`](infrastructure/localstack-deploy.sh) |
+| Containers | Multi-stage Dockerfile per service, plus a [`compose.yaml`](compose.yaml) that runs the whole stack |
+| API testing | REST Assured tests against the gateway: [`integration-tests`](integration-tests/src/test/java); `.http` request files in [`api-requests`](api-requests) |
+
+## Services
+
+| Service | Port | Responsibility | Tech |
 |---|---|---|---|
-| `patient.created` | `PatientEvent { patientId, name, email }` | Patient Service | Appointment Service, Analytics Service |
-| `patient.updated` | `PatientEvent { patientId, name, email }` | Patient Service | Appointment Service |
-| `billing-account` | `BillingAccountEvent { patientId, name, email, eventType }` | Patient Service (fallback) | Billing Service |
+| [`api-gateway`](api-gateway) | 4004 | Single entry point. Routes `/auth/**` and `/api/patients/**`, validates JWTs on patient routes, rate limits | Spring Cloud Gateway, Redis (reactive) |
+| [`auth-service`](auth-service) | 4005 | `POST /login` returns a JWT, `GET /validate` checks one. Seeds one user | Spring Security, JJWT, JPA, PostgreSQL, springdoc |
+| [`patient-service`](patient-service) | 4000 | Patient CRUD with paging, sorting and name search. Creates a billing account over gRPC and publishes events | Spring Web, JPA, PostgreSQL, Redis, Kafka, gRPC, Resilience4j, Actuator, springdoc |
+| [`billing-service`](billing-service) | 4001 HTTP, 9001 gRPC | gRPC server for `CreateBillingAccount`. Also consumes the `billing-account` topic | grpc-spring-boot-starter, Kafka |
+| [`appointment-service`](appointment-service) | 4006 | `GET /appointments?from=&to=` by start time range. Keeps a local copy of patient names from Kafka | Spring Web, JPA, PostgreSQL, Kafka |
+| [`analytics-service`](analytics-service) | none set (see notes) | Kafka consumer that logs patient events | Spring Kafka, Protobuf |
+| [`monitoring`](monitoring) | 9090 | Prometheus config; scrapes `patient-service` only | Prometheus |
 
-The Appointment Service maintains a local **`CachedPatient`** table — it subscribes to `patient.created` and `patient.updated` events and upserts the local cache so that appointment queries can resolve patient names without any synchronous API call.
+Notes:
+- `analytics-service` has no `server.port` in its properties, so it listens on Spring's default 8080 unless `SERVER_PORT` is set. The Dockerfile and the CDK stack both assume 4002. [`compose.yaml`](compose.yaml) sets `SERVER_PORT=4002`.
+- `appointment-service` is not routed through the gateway and has no write endpoint. Its seed data comes from [`data.sql`](appointment-service/src/main/resources/data.sql).
 
----
+## How data flows
 
-## 📊 Observability & Monitoring
+**REST (steps 1 to 3 in the diagram).** A client calls the gateway on `:4004`. `/auth/**` goes to auth-service with the `/auth` prefix stripped. `/api/patients/**` first passes the `JwtValidation` filter, which sends the `Authorization` header to auth-service `GET /validate`, then goes to patient-service `/patients/**`. Every route, including `/auth/**`, goes through the Redis rate limiter.
 
-### Prometheus Metrics
+**gRPC (step 4).** `POST /patients` saves the patient, then calls `BillingService.CreateBillingAccount` on billing-service (`:9001`, plaintext). The call is wrapped in `@CircuitBreaker(billingService)` and `@Retry(billingRetry)`. If it fails or the circuit is open, the fallback publishes a `BillingAccountEvent` to the `billing-account` topic and returns a `PENDING` response. The create still succeeds.
 
-The Patient Service exposes metrics at `/actuator/prometheus`. Prometheus is configured to scrape this endpoint every **5 seconds**.
+**Kafka (steps 5 and 6).** After the gRPC call, patient-service publishes `patient.created`; updates publish `patient.updated`. Payloads are Protobuf (`PatientEvent`: patientId, name, email). Appointment-service consumes both topics and upserts `cached_patient`. Billing-service consumes `billing-account` (it only logs the event today).
 
-| Metric | Description |
-|---|---|
-| Standard Spring Boot metrics | JVM, HTTP requests, DB pool, etc. |
-| `custom.redis.cache.miss` | Custom AOP counter — tracks how often the `getPatients` service method bypasses the Redis cache |
-
-### Grafana Dashboard
-
-Grafana runs on port `3000`. Connect it to Prometheus (`http://prometheus:9090`) and import dashboards for:
-- JVM health (heap, GC, threads)
-- HTTP request rates and latencies
-- Custom cache miss counters
-
-### Health Checks
-
-Spring Boot Actuator health endpoints are available on each service at `/actuator/health`.
-
----
-
-## ☁️ Cloud Infrastructure (AWS CDK)
-
-The `infrastructure/` module contains a Java-based **AWS CDK** stack (`LocalStack.java`) that provisions the entire system to AWS (and locally via LocalStack).
-
-### Resources Provisioned
-
-| Resource | AWS Service | Config |
+| Topic | Producer | Consumer |
 |---|---|---|
-| **VPC** | Amazon VPC | 2 Availability Zones |
-| **Auth DB** | Amazon RDS PostgreSQL 17.2 | `db.t2.micro`, auto-generated secret |
-| **Patient DB** | Amazon RDS PostgreSQL 17.2 | `db.t2.micro`, auto-generated secret |
-| **Kafka Cluster** | Amazon MSK | `kafka.m5.xlarge`, 2 broker nodes |
-| **Redis Cluster** | Amazon ElastiCache | `cache.t2.micro`, 1 node |
-| **ECS Cluster** | Amazon ECS | Fargate, Cloud Map service discovery |
-| **API Gateway** | ECS Fargate + ALB | Public-facing, port 4004 |
-| **Auth Service** | ECS Fargate | Private, port 4005 |
-| **Patient Service** | ECS Fargate | Private, port 4000 |
-| **Billing Service** | ECS Fargate | Private, ports 4001 + 9001 |
-| **Analytics Service** | ECS Fargate | Private, port 4002 |
-| **Prometheus** | ECS Fargate | Private, port 9090 |
-| **Grafana** | ECS Fargate + ALB | Public-facing, port 3000 |
+| `patient.created` | patient-service | appointment-service |
+| `patient.updated` | patient-service | appointment-service |
+| `billing-account` | patient-service (gRPC fallback only) | billing-service |
 
-### Deployment with LocalStack
+## Run it locally
+
+Requirements: Docker with Compose. Java and Maven are not needed, the Dockerfiles build the services.
+
+```bash
+docker compose up --build -d
+```
+
+[`compose.yaml`](compose.yaml) starts three PostgreSQL 17 databases, Redis, a single-node Kafka (KRaft), the six services, Prometheus and Grafana. The credentials and JWT secret in it are throwaway local values. The first build downloads Maven dependencies for each service and takes several minutes.
+
+Log in with the seeded user from [`auth-service/src/main/resources/data.sql`](auth-service/src/main/resources/data.sql) (`testuser@test.com`, password `password123`) and call the API through the gateway:
+
+```bash
+TOKEN=$(curl -s -X POST localhost:4004/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"testuser@test.com","password":"password123"}' | sed 's/.*"token":"\([^"]*\)".*/\1/')
+
+curl -s -H "Authorization: Bearer $TOKEN" 'localhost:4004/api/patients?page=1&size=5'
+
+curl -s -X POST localhost:4004/api/patients \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"Jane Smith","email":"jane.smith.new@example.com","address":"456 Oak Avenue","dateOfBirth":"1985-06-22","registeredDate":"2025-01-10"}'
+```
+
+Other useful URLs: Swagger UI at `localhost:4000/swagger-ui.html` (patient) and `localhost:4005/swagger-ui.html` (auth), OpenAPI JSON through the gateway at `localhost:4004/api-docs/patients` and `/api-docs/auth`, patient metrics at `localhost:4000/actuator/prometheus`, appointments at `localhost:4006/appointments?from=2025-05-20T00:00:00&to=2025-06-20T23:59:59`, Prometheus at `localhost:9090`.
+
+Stop and remove everything with `docker compose down -v`.
+
+### Configuration the services read
+
+| Variable | Used by | Purpose |
+|---|---|---|
+| `SPRING_DATASOURCE_URL`, `_USERNAME`, `_PASSWORD` | auth, patient, appointment | PostgreSQL connection. Appointment defaults to `appointment-service-db` and `admin_user`/`password`; the other two have no default |
+| `SPRING_JPA_HIBERNATE_DDL_AUTO`, `SPRING_SQL_INIT_MODE` | auth, patient, appointment | Schema updates and running `data.sql` |
+| `JWT_SECRET` | auth | Base64 HMAC key (required, no default) |
+| `SPRING_KAFKA_BOOTSTRAP_SERVERS` | patient, billing, analytics, appointment | Kafka address. Appointment defaults to `kafka:9092`; the others fall back to Spring's `localhost:9092` |
+| `SPRING_DATA_REDIS_HOST` | patient | Redis host (default `localhost`) |
+| `BILLING_SERVICE_ADDRESS`, `BILLING_SERVICE_GRPC_PORT` | patient | gRPC target (defaults `localhost`, `9001`) |
+| `AUTH_SERVICE_URL`, `REDIS_HOST`, `REDIS_PORT` | gateway | Token validation target and rate limiter store |
+| `SPRING_PROFILES_ACTIVE=prod` | gateway | Routes to `*.patient-management.local` names used on ECS |
+
+The routes in the gateway's default `application.yml` use the Docker hostnames `auth-service` and `patient-service`, so running the gateway outside a Docker network needs those names to resolve.
+
+## Infrastructure (AWS CDK on LocalStack)
+
+<p align="center">
+  <img src="docs/diagrams/architecture-aws-cdk.svg" alt="AWS CDK stack: VPC with public and private subnets, ALB, ECS Fargate services, RDS, ElastiCache, MSK, and a separate Grafana VPC" width="100%" />
+</p>
+
+[`LocalStack.java`](infrastructure/src/main/java/com/pm/stack/LocalStack.java) defines one stack:
+
+- VPC across 2 AZs (public and private subnets, NAT gateways).
+- ECS cluster with a Cloud Map namespace `patient-management.local`, and Fargate services (256 CPU, 512 MiB) for auth, billing, analytics, patient and Prometheus, plus the gateway behind an internet-facing ALB.
+- Two RDS PostgreSQL 17.2 instances (`db.t2.micro`) with generated credentials in Secrets Manager.
+- One ElastiCache Redis node, and an MSK cluster (2 brokers, `kafka.m5.xlarge`).
+- Grafana behind its own ALB on port 3000. Because that service is not given the cluster, CDK creates a second VPC and cluster for it.
+
+To synthesize the template (it writes `infrastructure/cdk.out/localstack.template.json`):
 
 ```bash
 cd infrastructure
-./localstack-deploy.sh
+mvn compile org.codehaus.mojo:exec-maven-plugin:3.5.0:java -Dexec.mainClass=com.pm.stack.LocalStack
 ```
 
-> Requires [LocalStack](https://localstack.cloud/) and the AWS CDK to be installed.
+[`localstack-deploy.sh`](infrastructure/localstack-deploy.sh) then uploads that template to a `cf-templates` bucket on `localhost:4566`, recreates the `patient-management` CloudFormation stack and prints the gateway ALB DNS name. It needs the `aws` CLI and a running LocalStack. The synth command above was run and works; the deploy script was not run, so the deploy itself is untested.
 
-### Service Discovery
+## Testing
 
-In production (ECS), services communicate via **AWS Cloud Map** private DNS:
-- `auth-service.patient-management.local:4005`
-- `patient-service.patient-management.local:4000`
-- `billing-service.patient-management.local:9001`
-
----
-
-## 🧪 Integration Testing
-
-The `integration-tests/` module contains end-to-end tests powered by **REST Assured** that run against the full stack.
-
-### Run Integration Tests
+- `patient-service`, `billing-service` and `analytics-service` each have a `contextLoads` Spring Boot test in `src/test`. They are smoke tests, not behavior tests.
+- [`integration-tests`](integration-tests/src/test/java) uses REST Assured against `http://localhost:4004`: login success and failure, an authorized patient list, and a loop of 10 requests that expects at least one HTTP 429. Start the stack first, then run the command below (all 4 tests passed against the compose stack):
 
 ```bash
-# Start all services first (API Gateway must be reachable on :4004)
 cd integration-tests
-./mvnw test
+mvn test
 ```
 
-### Test Coverage
+There is no CI workflow in the repository.
 
-| Test | Description |
-|---|---|
-| `shouldReturnPatientsWithValidToken` | Logs in, gets a JWT, calls `GET /api/patients`, asserts 200 with patients list |
-| `shouldReturn429AfterLimitExceeded` | Fires 10 rapid requests and asserts at least 1 returns HTTP 429 (rate limit enforced) |
-| `AuthIntegrationTest` | Auth flow validation tests |
+## Limitations and next steps
 
----
+- **Analytics consumes a topic nobody publishes.** [`analytics-service`'s listener](analytics-service/src/main/java/com/pm/analyticsservice/kafka/KafkaConsumer.java) subscribes to `patient`, but patient-service publishes `patient.created` and `patient.updated`. As written, analytics never receives an event.
+- **Billing is a stub.** `BillingGrpcService` returns a fixed account id and nothing is stored; the Kafka consumer only logs.
+- **Authorization is authentication only.** The gateway filter ([`JwtValidationGatewayFilterFactory`](api-gateway/src/main/java/com/pm/apigateway/filter/JwtValidationGatewayFilterFactory.java)) checks that the token is valid. The `role` claim is not checked anywhere, and the patient and appointment services are reachable directly on their own ports without a token.
+- **Patient service is slow by design.** `getPatients` has a `Thread.sleep(2000)` so cache hits are visible. Remove it before using the code for anything real.
+- **No gRPC deadline.** The billing stub has no deadline. In a test with billing-service stopped, `POST /patients` took about 30 seconds before the circuit breaker fallback ran and the request returned 200.
+- **Event publishing is not transactional.** Patient events are sent after the database save with no outbox, and send failures are only logged.
+- **Secrets in the repo.** The CDK stack hard-codes a `JWT_SECRET` for auth-service and the seed user has a known password. Both are fine for a demo and should come from a secret store otherwise.
+- **Security defaults.** Auth-service permits all requests and disables CSRF (the gateway is expected to be the only way in), gRPC is plaintext, and service-to-service traffic is not authenticated.
+- **Tests are thin.** There are no unit tests for the services, no Testcontainers, and no contract tests for the Protobuf schemas (the `.proto` files are copied into each service).
+- **CDK stack gaps.** Images are referenced by plain name (no ECR), appointment-service is not in the stack, and Prometheus scrapes only patient-service.
+- **Next steps worth doing:** fix the analytics topic, add Testcontainers tests for the Kafka and gRPC paths, add a GitHub Actions build and test workflow, move the `.proto` files to a shared module, add an outbox for events, and put real authorization on the gateway.
 
-## 📁 Project Structure
+## Credits
 
-```
-cloud-native-patient-management-system/
-│
-├── api-gateway/                    # Spring Cloud Gateway
-│   └── src/main/
-│       ├── java/com/pm/apigateway/
-│       │   ├── config/RateLimiterConfig.java       # IP-based key resolver
-│       │   └── filter/JwtValidationGatewayFilterFactory.java
-│       └── resources/
-│           ├── application.yml                     # Local Docker routes
-│           └── application-prod.yml                # AWS ECS routes
-│
-├── auth-service/                   # JWT Authentication
-│   └── src/main/java/com/pm/authservice/
-│       ├── controller/AuthController.java          # POST /login, GET /validate
-│       ├── service/AuthService.java
-│       ├── service/UserService.java
-│       └── util/JwtUtil.java
-│
-├── patient-service/                # Core Patient Domain
-│   └── src/main/java/com/pm/patientservice/
-│       ├── aspects/PatientServiceMetrics.java      # AOP Prometheus counter
-│       ├── cache/RedisCacheConfig.java             # Redis TTL & serialization
-│       ├── controller/PatientController.java       # CRUD REST endpoints
-│       ├── grpc/BillingServiceGrpcClient.java      # gRPC client + circuit breaker
-│       ├── kafka/KafkaProducer.java                # Protobuf event publisher
-│       ├── model/Patient.java
-│       └── service/PatientService.java
-│
-├── billing-service/                # Billing Account Management
-│   └── src/main/java/com/pm/billingservice/
-│       ├── grpc/BillingGrpcService.java            # gRPC server implementation
-│       └── kafka/KafkaConsumer.java                # Fallback billing event consumer
-│
-├── appointment-service/            # Appointment Scheduling
-│   └── src/main/java/com/pm/appointmentservice/
-│       ├── controller/AppointmentController.java
-│       ├── entity/Appointment.java                 # @Version optimistic locking
-│       ├── entity/CachedPatient.java               # Local patient data cache
-│       ├── kafka/KafkaConsumer.java                # Syncs patient cache from events
-│       └── service/AppointmentService.java
-│
-├── analytics-service/              # Event Analytics
-│   └── src/main/java/com/pm/analyticsservice/
-│       └── kafka/KafkaConsumer.java                # Patient event subscriber
-│
-├── infrastructure/                 # AWS CDK Stack (Java)
-│   └── src/main/java/com/pm/stack/LocalStack.java # Full AWS topology definition
-│
-├── monitoring/
-│   ├── prometheus.yml              # Scrape config for patient-service
-│   └── prometheus-prod.yml        # Production scrape config
-│
-├── integration-tests/              # End-to-End Tests (REST Assured)
-│   └── src/test/java/
-│       ├── PatientIntegrationTest.java
-│       └── AuthIntegrationTest.java
-│
-├── api-requests/                   # HTTP request files (IntelliJ / VS Code)
-│   ├── auth-service/               # login.http, validate.http
-│   ├── patient-service/            # create, update, delete, get patients
-│   └── appointment-service/        # get-appointments-by-date-range.http
-│
-└── grpc-requests/
-    └── billing-service/            # gRPC test requests
-```
-
----
-
-## 🔧 Environment Variables Reference
-
-### Auth Service
-
-| Variable | Example | Description |
-|---|---|---|
-| `SPRING_DATASOURCE_URL` | `jdbc:postgresql://auth-service-db:5432/db` | PostgreSQL connection |
-| `SPRING_DATASOURCE_USERNAME` | `admin_user` | DB username |
-| `SPRING_DATASOURCE_PASSWORD` | `password` | DB password |
-| `SPRING_JPA_HIBERNATE_DDL_AUTO` | `update` | Schema management |
-| `SPRING_SQL_INIT_MODE` | `always` | Run `data.sql` on startup |
-
-### Patient Service
-
-| Variable | Example | Description |
-|---|---|---|
-| `SPRING_DATASOURCE_URL` | `jdbc:postgresql://patient-service-db:5432/db` | PostgreSQL connection |
-| `SPRING_DATASOURCE_USERNAME` | `admin_user` | DB username |
-| `SPRING_DATASOURCE_PASSWORD` | `password` | DB password |
-| `SPRING_KAFKA_BOOTSTRAP_SERVERS` | `kafka:9092` | Kafka broker address |
-| `BILLING_SERVICE_ADDRESS` | `billing-service` | gRPC host for Billing Service |
-| `BILLING_SERVICE_GRPC_PORT` | `9001` | gRPC port for Billing Service |
-| `SPRING_JPA_HIBERNATE_DDL_AUTO` | `update` | Schema management |
-| `SPRING_SQL_INIT_MODE` | `always` | Run `data.sql` on startup |
-
-### API Gateway
-
-| Variable | Example | Description |
-|---|---|---|
-| `SPRING_PROFILES_ACTIVE` | `prod` | Activate production route config |
-| `AUTH_SERVICE_URL` | `http://auth-service:4005` | Auth Service URL for JWT validation |
-| `REDIS_HOST` | `redis` | Redis hostname for rate limiting |
-| `REDIS_PORT` | `6379` | Redis port |
-
----
-
-## 📝 License
-
-This project is for educational purposes. Original course material by **Chris Blakely** available on his YouTube channel.
-
----
-
-<p align="center">
-  Made with ❤️ using Java, Spring Boot, and modern distributed systems patterns
-</p>
+Based on a Spring microservices course by Chris Blakely. This repository is for learning and has no license file.
