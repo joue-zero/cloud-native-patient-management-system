@@ -1,0 +1,100 @@
+# Local stack for development. Not used by the CDK deployment.
+# Credentials and the JWT secret below are throwaway local values.
+name: patient-management
+
+x-db: &db
+  image: postgres:17
+  environment:
+    POSTGRES_DB: db
+    POSTGRES_USER: admin_user
+    POSTGRES_PASSWORD: password
+
+x-spring-db: &spring-db
+  SPRING_DATASOURCE_USERNAME: admin_user
+  SPRING_DATASOURCE_PASSWORD: password
+  SPRING_JPA_HIBERNATE_DDL_AUTO: update
+  SPRING_SQL_INIT_MODE: always
+
+services:
+  auth-service-db:
+    <<: *db
+  patient-service-db:
+    <<: *db
+  appointment-service-db:
+    <<: *db
+
+  redis:
+    image: redis:7
+
+  kafka:
+    image: apache/kafka:3.9.0
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+
+  auth-service:
+    build: ./auth-service
+    depends_on: [auth-service-db]
+    environment:
+      <<: *spring-db
+      SPRING_DATASOURCE_URL: jdbc:postgresql://auth-service-db:5432/db
+      JWT_SECRET: bG9jYWwtZGV2LW9ubHktand0LXNlY3JldC1rZXktMzItYnl0ZXM=
+    ports: ["4005:4005"]
+
+  billing-service:
+    build: ./billing-service
+    depends_on: [kafka]
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports: ["4001:4001", "9001:9001"]
+
+  patient-service:
+    build: ./patient-service
+    depends_on: [patient-service-db, kafka, redis, billing-service]
+    environment:
+      <<: *spring-db
+      SPRING_DATASOURCE_URL: jdbc:postgresql://patient-service-db:5432/db
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SPRING_DATA_REDIS_HOST: redis
+      BILLING_SERVICE_ADDRESS: billing-service
+      BILLING_SERVICE_GRPC_PORT: "9001"
+    ports: ["4000:4000"]
+
+  appointment-service:
+    build: ./appointment-service
+    depends_on: [appointment-service-db, kafka]
+    ports: ["4006:4006"]
+
+  analytics-service:
+    build: ./analytics-service
+    depends_on: [kafka]
+    environment:
+      SERVER_PORT: "4002"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports: ["4002:4002"]
+
+  api-gateway:
+    build: ./api-gateway
+    depends_on: [auth-service, patient-service, redis]
+    environment:
+      AUTH_SERVICE_URL: http://auth-service:4005
+      REDIS_HOST: redis
+    ports: ["4004:4004"]
+
+  prometheus:
+    image: prom/prometheus:latest
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports: ["9090:9090"]
+
+  grafana:
+    image: grafana/grafana
+    ports: ["3000:3000"]
